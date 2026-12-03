@@ -1,0 +1,23 @@
+node_modules/
+*.log
+*.tsbuildinfo
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# 本地基准快照：含真实 session id 与本机库路径，属于运行时数据
+scripts/baselines/
+
+# 本地运行产物（热层与蒸馏产物在 ~/.dsh/memory-neurode，不在仓库里；
+# 这些是验证脚本跑出来的临时库）
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+tmp/
+.tmp/

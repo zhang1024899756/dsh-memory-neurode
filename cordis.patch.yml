@@ -1,0 +1,296 @@
+# dsh-memory-neurode bundle patch: inserts the plugin into the profile roster.
+# Applied as a profile bundle layer (declared by `dsh.bundle.patch` in package.json).
+#
+#   dsh plugin --profile web add link:<path-to>/dsh-memory-neurode
+#
+# All values below are safe defaults. The plugin must be able to load with this
+# file unchanged, on any machine, with no environment variables set.
+# The row name MUST be the bare package name. Client bundles are discovered by
+# resolving each loader row's specifier to a package root, and that resolution
+# only accepts exact package names: a subpath such as `dsh-memory-neurode/dsh`
+# resolves to no package, so the browser half would never be loaded.
+- insert:
+    - id: memory-neurode
+      name: dsh-memory-neurode
+      config:
+        # Master switch. false unmounts tools and capture, leaving stored data untouched.
+        enabled: true
+        # Auto-capture completed turns into the hot layer. The capture itself is purely
+        # local: no LLM call, no embedding call, no network. (The separate
+        # distillEnabled pass below runs afterwards and may call the model.)
+        # This is the "enters the agent loop" half.
+        captureEnabled: true
+        # Replace the older model-surface prefix with a compact recall block instead of
+        # sending the raw history. Model-free: no DSH compaction request, no checkpoint growth.
+        takeoverEnabled: true
+        # How many newest completed user turns stay verbatim on the model surface.
+        freshTurnCount: 5
+        # Upper bound of nodes injected by one recall. Keeps the prompt block small.
+        recallMaxNodes: 6
+        # Volume budget for the injected block. recallMaxNodes bounds the
+        # COUNT of memories, not their size: one measured block reached 10,191
+        # characters and six long turns can legally reach 18k+, because bodies
+        # were emitted in full. A recalled memory is a pointer, not a document.
+        # Bodies are cut at a paragraph/sentence boundary (never mid-clause)
+        # and later entries are dropped once the block budget is spent; the
+        # first entry always survives. Explicit mem_recall / mem_search still
+        # return full text — only automatic injection is budgeted.
+        injectBodyChars: 1500
+        injectBlockChars: 6000
+        # Turn distillation. The injectable unit is a whole turn and an answer is
+        # mostly narration around one conclusion, so the digest is what actually
+        # lowers the cost of every prompt. The transcript is never replaced —
+        # only what the prompt sees — and mem_recall still returns full text.
+        #
+        # On by default (the code default is on too): this is the one path that
+        # spends a model call, and it buys the largest per-prompt saving, so it
+        # must not be silently inert. It uses the session's own route through
+        # the host's llm service with no tools attached; set distillProvider /
+        # distillModel to send it to a cheaper model, or set false to turn it off.
+        distillEnabled: true
+        # distillProvider: deepseek
+        # distillModel: deepseek-chat
+        distillMaxTokens: 480
+        distillMinChars: 600
+        # Self-match suppression. The capture key IS the user's question and the
+        # injection query IS the user's next question, so a repeated instruction
+        # ("继续，刚才重启了下") matches its own stored copy at maximum lexical
+        # confidence — a structural echo that no relevance threshold can remove.
+        # Measured: 7 copies of one instruction absorbed 29% of all recall quota.
+        # Only CONTENTLESS instructions are dropped; a re-asked substantive
+        # question keeps its history, because the previous answer is often what
+        # the user is asking for again. Set false to measure the raw behaviour.
+        suppressSelfMatch: true
+        # Titles at or below this length count as contentless when they echo the
+        # query. Raise it to suppress more, lower it to suppress less.
+        selfMatchMaxTitleChars: 6
+        # Graph expansion depth when a direct hit is weak. 0 disables expansion.
+        expandDepth: 1
+        # Hard age cap for non-turn nodes, in days. 0 = no age cap.
+        # This is only a safety net; forgetting is driven by strengthFloor below.
+        retentionDays: 0
+        # Forget a node once its decayed strength falls below this.
+        # strength = (1 + ln(1 + accessCount)) / (1 + daysSinceLastAccess / 7)
+        # 0 disables the forgetting curve, leaving retentionDays as the only cap.
+        # 0.05 keeps hand-written memory for a long time: ≈133 days without a
+        # recall, and far longer once it is being used (10 recalls ≈ 469 days).
+        # Notes, decisions and project facts are knowledge that is expected to
+        # outlive the conversation that produced it, so they keep this slow
+        # curve. Turns use the faster turnStrengthFloor below.
+        strengthFloor: 0.05
+        # Strength floor for TURN nodes only. A turn is the record of one
+        # exchange, not distilled knowledge, so its useful life is the
+        # conversation's: 0.19 reaches the floor after ≈30 days without a recall
+        #   1 / (1 + days/7) < 0.19  →  days > 7 × (1/0.19 − 1) ≈ 29.8
+        # Recall still buys life (10 recalls ≈ 119 days) because use is the
+        # signal. Set it equal to strengthFloor to put turns back on the slow
+        # curve, or 0 to disable the turn curve (turnIdleDays still applies).
+        turnStrengthFloor: 0.19
+        # Forget a turn that asked NOTHING and has not been recalled for this
+        # many days. 0 disables turn collection.
+        # Turn cannot use the forgetting curve, because on this profile's 64
+        # turns the emptiest instructions are the most recalled ones:
+        #   empty question      10 nodes, mean 10.8 recalls, strength 3.32
+        #   1–2 chars (继续/重启了) 8 nodes, mean 38.9 recalls, strength 4.34
+        #   real / rich questions 45 nodes, mean 14.4 recalls, strength 3.13
+        # So strength would PROTECT the noise forever — it is an artefact of
+        # being injected as filler, not evidence of value. The rule is instead
+        # "no question worth remembering AND nobody recalled it recently".
+        # Turns that did ask something keep their audit trail and are only
+        # collected by strengthFloor like any other node.
+        # 3 days: filler that nobody asked for must not occupy a slot for a
+        # week. Combined with the write-side gate (minTurnChars) this is what
+        # keeps the hot layer from filling up with process-state noise.
+        turnIdleDays: 3
+        # Run one forgetting pass (gc) shortly after the plugin loads. On by
+        # default, because otherwise the two settings above are formulas that
+        # never run: gc() is the only caller, and nothing schedules it — a
+        # profile that never calls mem_maintain would never forget anything.
+        # Deferred ~3s so plugin load is never blocked; disabled if a reload
+        # should never touch the database.
+        gcOnStartup: true
+        # Rank multiplier for a turn whose source session is GONE from disk:
+        # deleted from ~/.dsh/sessions AND no longer recoverable from
+        # ~/.dsh/session-trash. Default 0.7; 1 (or false) disables it.
+        #
+        # DEMOTION, NEVER DELETION. Session liveness is a filesystem fact and
+        # relevance is not: a synchronised or migrated ~/.dsh would classify
+        # every stored turn as orphaned in one sweep. As a demotion that costs
+        # ranking; as a deletion it would be data loss driven by a directory
+        # listing. A session in the trash is a SOFT delete — the user can
+        # restore it — so those turns keep full weight. Explicit mem_recall
+        # always returns demoted turns; only automatic injection prefers live
+        # evidence, and restoring the session restores the weight.
+        orphanDemoteFactor: 0.7
+        # Hebbian plasticity: nodes recalled together get their connecting edge
+        # strengthened. Off freezes the graph topology after creation.
+        hebbianEnabled: true
+        # Activation retained per hop during graph expansion, in (0, 1].
+        spreadDecay: 0.5
+        # Skip capture when the question carries no substance. The floor counts CONTENT
+        # characters after stripping imperatives/status words ("继续", "重启了",
+        # "好了" …), so a status-only message is refused no matter how long its
+        # answer was. 3 keeps real questions like 「还是404」 and drops the rest.
+        minTurnChars: 3
+        # Where the database lives. !!js is evaluated by the bundle loader at install time.
+        dbPath: !!js dshHomePath('memory-neurode/memory.db')
+        # Project scope root. null means "derive from the session working directory".
+        projectRoot: !!js null
+        # Where global-scope memories are promoted to Markdown on distill (the cold
+        # layer). null = ~/.dsh/memory-neurode/notes.
+        globalDir: !!js null
+        # Only promote a memory whose decayed strength is >= this on distill.
+        distillMinStrength: 0.05
+        # ── semantic recall (the vector half of the hybrid ranker) ──────────
+        # Off by default: nothing is embedded, no endpoint is contacted, and
+        # recall is exactly the lexical path. Turn it on by naming a provider:
+        #
+        #   provider: hash   zero-dependency character n-gram vectors. Offline,
+        #                    free, but it models surface overlap, not synonyms.
+        #   provider: http   real embeddings from any OpenAI-compatible
+        #                    /v1/embeddings. Point baseUrl at a LOCAL Ollama
+        #                    (http://127.0.0.1:11434/v1, model bge-m3 or
+        #                    nomic-embed-text) for genuine local semantic search
+        #                    with zero API cost. Also works with LM Studio,
+        #                    vLLM and hosted endpoints.
+        #   provider: onnx   fully local model through @huggingface/transformers,
+        #                    only when you installed that package yourself.
+        semantic:
+          # 本机定制：指向本地 Ollama 的 bge-m3（1024 维，中文强，数据不出本机）。
+          # 换到没有 Ollama 的机器时把 provider 改回 !!js null 即恢复纯词法。
+          provider: http
+          model: bge-m3
+          # OpenAI-compatible endpoint. "/v1" is appended when missing.
+          baseUrl: "http://127.0.0.1:11434/v1"
+          # Bearer token for that endpoint. Never logged.
+          apiKey: !!js null
+          # Requested vector size, for providers that support it.
+          dimensions: !!js null
+          # Fusion weight against the lexical ranking (which is 1.0).
+          # Recall uses reciprocal-rank fusion, not score averaging.
+          weight: 0.6
+          # Drop semantic hits below this cosine similarity.
+          # RE-MEASURED with a corrected probe set. The first calibration mixed
+          # true grey queries (遗忘曲线 / REST 接口 / Hebbian 噪声 — technical
+          # questions this corpus has no answer for) into the "relevant"
+          # family, which pulled the relevant floor down to 0.524 and made the
+          # two families look inseparable. With them classified correctly:
+          #   6 answerable queries     → top-1 0.592 … 0.731
+          #   4 same-field, no answer  → 0.452 … 0.517
+          #   5 everyday questions     → 0.363 … 0.510
+          # 0.55 rejects every grey and off-topic probe while keeping ALL
+          # relevant ones, with margin on both sides (0.042 / 0.033).
+          # Verified on the injection meter: 手写知识召回 4/4 unchanged,
+          # in-block tokens 1311 → 1228, process-state noise 7 → 5.
+          # Lexical matching is unaffected by this knob — it only gates the
+          # semantic list, so a query with real word overlap still gets through
+          # however low its cosine is.
+          minScore: 0.55
+          # Slots semantic similarity may fill when the lexical ranker found
+          # nothing. This is the real defence, and it is a budget rather than a
+          # threshold: across 20 labelled probes no scalar separated relevant
+          # from same-field-unrelated hits (absolute cosine, z-score, gap,
+          # ratio and lexical coverage all overlap), because every node and
+          # every query is Chinese technical prose. With no lexical anchor the
+          # unreliable path gets a few slots instead of the whole limit.
+          # 0 restores the previous behaviour (semantic may fill the limit).
+          semanticOnlyCap: 2
+          # Minimum lexical coverage (fraction of the query's 3-grams present)
+          # for a hit to count as an anchor, and therefore for the query to
+          # count as lexically matched at all.
+          # The FTS index stores trigrams, and queries are now expanded into
+          # overlapping 3-grams joined by OR (previously a whole Chinese clause
+          # was one FTS PHRASE, so one extra 的 made it match nothing at all —
+          # measured: 0/8 relevant probes found lexical evidence).
+          # Measured after the repair: relevant queries peak at 0.42 median
+          # coverage, same-field-unrelated at 0.20, off-topic at 0.21.
+          lexicalAnchorFloor: 0.25
+          # Per-request timeout. A dead endpoint degrades recall to lexical
+          # once, and is never retried on every turn. Local CPU inference on
+          # long turn nodes is far slower than a hosted endpoint, so leave room.
+          timeoutMs: 30000
+          # Texts per HTTP request. bge-m3 on CPU stays comfortably inside the
+          # timeout at 8; the default 32 can straddle it on long nodes.
+          batchSize: 8
+          # Embed archived history in the background after startup.
+          backfill: true
+          backfillLimit: 2000
+          # ── lazy local server lifecycle ────────────────────────────────────
+          # No startup entry is installed: the plugin spawns the server on the
+          # first semantic request that finds it down, and stops it again after
+          # `idleShutdownMs` without an embedding call. An idle machine keeps
+          # neither the model in VRAM nor the process resident.
+          #
+          # Only loopback endpoints are managed. Pointing baseUrl at a shared or
+          # hosted endpoint leaves autostart inert (the plugin must never try to
+          # start someone else's server).
+          autostart:
+            enabled: true
+            command: "D:\\Ollama\\ollama.exe"
+            args: ["serve"]
+            env:
+              OLLAMA_MODELS: "F:\\Ollama\\models"
+              # Unload the model from VRAM five minutes after the last request.
+              # The process itself is stopped by idleShutdownMs below.
+              OLLAMA_KEEP_ALIVE: "300"
+            probePath: /api/version
+            # Cold start: a few seconds to listen, then the first request pays
+            # for loading the model into VRAM.
+            readyTimeoutMs: 25000
+            # Trust a successful probe this long before probing again, so the
+            # hot path does not pay for a health check on every turn.
+            probeTtlMs: 60000
+            # Stop the server we started after ten idle minutes. 0 = never.
+            idleShutdownMs: 600000
+        # ── semantic synapses (vectors -> graph) ───────────────────────────
+        # Infers weak edges between memories that MEAN similar things, so the
+        # graph stops being two disjoint halves (learned co-activation vs the
+        # vector index). Inert unless `semantic.provider` above is set: an edge
+        # is derived from two stored vectors, so there is nothing to infer from
+        # without a vector space.
+        #
+        # Inference is deliberately weaker than observation: the weight ceiling
+        # sits below the weakest co-activated edge (Hebbian starts at 1), a pair
+        # that already co-activated never gets a second inferred edge, and
+        # recall reports these hops as `via semantic-synapse` — distinct from a
+        # direct `via semantic` vector hit. An inferred edge that genuine
+        # co-activation later reinforces past the ceiling graduates into a
+        # normal learned synapse and the inference pass stops managing it.
+        synapses:
+          enabled: true
+          # Cosine similarity below this never becomes an edge. Calibrated on
+          # this machine's live layer: bge-m3 pairwise cosine was min 0.365 /
+          # median 0.566 / p90 0.673 / max 0.862 — *every* pair looked similar,
+          # which is why the threshold cannot be the only limiter.
+          minScore: 0.6
+          # Hard degree cap on BOTH endpoints. This, not the threshold, is what
+          # bounds the graph: similarity baselines are corpus-specific, degree
+          # is not. Measured on the live layer: 44 nodes -> 48 edges, max
+          # degree exactly 3.
+          maxPerNode: 3
+          # Never at or above the weakest co-activated edge (1.0), so spreading
+          # activation always prefers something that was actually observed.
+          # The band sits high on purpose: recall multiplies by this weight, and
+          # a lower band measured out to activations too small to survive the
+          # result limit — the edges would have been drawn but never used.
+          weightFloor: 0.45
+          weightCeiling: 0.9
+          # Nodes (re)wired per background pass; the rest catch up on later
+          # runs. Isolated memories are remembered as "evaluated, no neighbour"
+          # rather than rescanned against the whole layer every time.
+          limit: 500
+
+        # ── standalone REST + MCP-over-HTTP service ────────────────────────
+        # On by default, bound to loopback: the service is the point of the
+        # "share across clients" half, and loopback without a token is the same
+        # trust model Ollama and friends use. A port that is already taken only
+        # logs a warning and never stops the memory engine.
+        # Enable it to share the hot layer over HTTP (GET /graph, POST /recall,
+        # ...) and to let MCP clients that prefer streamable HTTP talk to
+        # POST /mcp. Any non-loopback bind REQUIRES a token, and the server
+        # refuses to start without one.
+        rest:
+          enabled: true
+          host: 127.0.0.1
+          port: 8787
+          token: !!js null

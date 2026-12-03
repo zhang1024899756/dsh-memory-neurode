@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "记忆神经节",
+    "description": "跨会话记忆：本地 SQLite 热层 + 突触图，提供 mem_search / mem_recall / mem_maintain 三个工具。FTS5 检索、带权图扩散、遗忘曲线、Hebbian 可塑性，把活下来的记忆固化成 Markdown。零 API 成本、零原生依赖。"
+  }
+}

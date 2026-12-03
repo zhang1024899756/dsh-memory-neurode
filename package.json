@@ -1,0 +1,96 @@
+{
+  "name": "dsh-memory-neurode",
+  "version": "0.9.0",
+  "description": "Neurode memory for DeepSeek Harness — a local synapse-graph memory with mem_search / mem_recall / mem_maintain, automatic turn capture, and model-free context takeover, over a SQLite hot layer with FTS5, graph expansion, a forgetting curve, Hebbian plasticity and Markdown distillation. Zero API cost, zero native dependencies.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/host/dsh.js",
+    "./engine": "./lib/index.js",
+    "./dsh": "./lib/host/dsh.js",
+    "./client": "./client.js",
+    "./mcp": "./lib/host/mcp-stdio.js",
+    "./serve": "./lib/host/serve.js",
+    "./rest": "./lib/host/rest.js",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "bin": {
+    "neurode-mcp": "./lib/host/mcp-stdio.js",
+    "neurode-serve": "./lib/host/serve.js"
+  },
+  "files": [
+    "lib",
+    "src",
+    "host",
+    "client.js",
+    "client-src",
+    "build-client.mjs",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "zhang1024899756",
+    "url": "https://github.com/zhang1024899756"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zhang1024899756/dsh-memory-neurode.git"
+  },
+  "homepage": "https://github.com/zhang1024899756/dsh-memory-neurode#readme",
+  "bugs": {
+    "url": "https://github.com/zhang1024899756/dsh-memory-neurode/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "memory",
+    "agent-memory",
+    "long-term-memory",
+    "memory-graph",
+    "synapse",
+    "sqlite",
+    "fts5",
+    "rag",
+    "hebbian",
+    "forgetting-curve",
+    "mcp"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc && node build-client.mjs",
+    "build:client": "node build-client.mjs",
+    "watch": "tsc --watch",
+    "pretest": "tsc",
+    "test": "node --test lib/src/tests/*.test.js",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "esbuild": "^0.25.0",
+    "force-graph": "^1.52.1",
+    "typescript": "^5.4.0"
+  }
+}

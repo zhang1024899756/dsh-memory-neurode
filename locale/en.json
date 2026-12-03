@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Memory neurode",
+    "description": "Cross-session memory on a local synapse graph: mem_search, mem_recall and mem_maintain over SQLite with FTS5, graph expansion, a forgetting curve, Hebbian plasticity and Markdown distillation. Zero API cost, zero native dependencies."
+  }
+}
